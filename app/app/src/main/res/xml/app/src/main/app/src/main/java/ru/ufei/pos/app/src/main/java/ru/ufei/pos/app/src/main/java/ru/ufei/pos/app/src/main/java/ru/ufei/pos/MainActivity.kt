@@ -222,6 +222,43 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             frame.addView(settingsBtn)
+                private fun askChangeSiteUrl() {
+        val prefs = getSharedPreferences("ufei_pos_cfg", Context.MODE_PRIVATE)
+        val inp = EditText(this).apply {
+            setText(prefs.getString("site_url", "https://ufei.ru"))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Адрес сайта")
+            .setView(inp)
+            .setPositiveButton("Сохранить") { _, _ ->
+                var u = inp.text.toString().trim().trimEnd('/')
+                if (u.isNotEmpty()) {
+                    if (!u.startsWith("http://") && !u.startsWith("https://")) {
+                        u = "https://$u"
+                    }
+                    prefs.edit().putString("site_url", u).apply()
+                    recreate()
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun checkInternetAvailable(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        lanDiscovery?.stop()
+        localServer?.stop()
+    }
+}
+
+
         }
 
         setContentView(frame)
