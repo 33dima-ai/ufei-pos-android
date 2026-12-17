@@ -1,109 +1,3 @@
-package ru.ufei.pos
-
-import android.annotation.SuppressLint
-import android.app.AlertDialog
-import android.content.Context
-import android.content.Intent
-import android.graphics.Color
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.net.Uri
-import android.os.Bundle
-import android.view.Gravity
-import android.view.View
-import android.view.WindowManager
-import android.webkit.*
-import android.widget.*
-import androidx.appcompat.app.AppCompatActivity
-import com.google.android.material.floatingactionbutton.FloatingActionButton
-
-class MainActivity : AppCompatActivity() {
-
-    private lateinit var webView: WebView
-    private var localServer: LocalP2pServer? = null
-    private var lanDiscovery: LanDiscovery? = null
-    private var discoveredMasterUrl: String = ""
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-
-        val prefs = getSharedPreferences("ufei_pos_cfg", Context.MODE_PRIVATE)
-        val savedUrl = prefs.getString("site_url", "") ?: ""
-
-        if (savedUrl.isEmpty()) {
-            showUrlSetupScreen(prefs)
-        } else {
-            initWorkspace(savedUrl)
-        }
-    }
-
-    private fun showUrlSetupScreen(prefs: android.content.SharedPreferences) {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
-            setBackgroundColor(Color.parseColor("#14141F"))
-        }
-
-        val title = TextView(this).apply {
-            text = "Ufei Food POS"
-            textSize = 26f
-            setTextColor(Color.parseColor("#FF9800"))
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 16)
-        }
-
-        val sub = TextView(this).apply {
-            text = "Укажите адрес вашего сайта WordPress:"
-            textSize = 15f
-            setTextColor(Color.LTGRAY)
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 24)
-        }
-
-        val urlInput = EditText(this).apply {
-            setText("https://ufei.ru")
-            hint = "https://ваш-сайт.ru"
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            setBackgroundColor(Color.parseColor("#222232"))
-            setPadding(24, 24, 24, 24)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-
-        val btn = Button(this).apply {
-            text = "Подключиться"
-            setBackgroundColor(Color.parseColor("#28A745"))
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 24, 0, 0) }
-            layoutParams = lp
-            setOnClickListener {
-                var entered = urlInput.text.toString().trim().trimEnd('/')
-                if (entered.isNotEmpty()) {
-                    if (!entered.startsWith("http://") && !entered.startsWith("https://")) {
-                        entered = "https://$entered"
-                    }
-                    prefs.edit().putString("site_url", entered).apply()
-                    initWorkspace(entered)
-                }
-            }
-        }
-
-        root.addView(title)
-        root.addView(sub)
-        root.addView(urlInput)
-        root.addView(btn)
-        setContentView(root)
-    }
-
     @SuppressLint("SetJavaScriptEnabled")
     private fun initWorkspace(siteUrl: String) {
         val frame = FrameLayout(this)
@@ -165,11 +59,7 @@ class MainActivity : AppCompatActivity() {
 
                 @JavascriptInterface
                 fun getLocalP2pBase(): String {
-                    return if (BuildConfig.IS_MASTER) {
-                        "http://127.0.0.1:8080"
-                    } else {
-                        discoveredMasterUrl
-                    }
+                    return if (BuildConfig.IS_MASTER) "http://127.0.0.1:8080" else discoveredMasterUrl
                 }
 
                 @JavascriptInterface
@@ -181,7 +71,6 @@ class MainActivity : AppCompatActivity() {
 
         frame.addView(webView)
 
-        // Плавающая кнопка настроек URL (долгое нажатие) и чата Касса <-> Кухня
         if (BuildConfig.HAS_CHAT) {
             val chatFab = FloatingActionButton(this).apply {
                 setImageResource(android.R.drawable.stat_notify_chat)
@@ -222,20 +111,55 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             frame.addView(settingsBtn)
-                private fun askChangeSiteUrl() {
-        val prefs = getSharedPreferences("ufei_pos_cfg", Context.MODE_PRIVATE)
-        val inp = EditText(this).apply {
-            setText(prefs.getString("site_url", "https://ufei.ru"))
         }
+
+        setContentView(frame)
+
+        lanDiscovery = LanDiscovery(this)
+        if (BuildConfig.IS_MASTER) {
+            localServer = LocalP2pServer(this, siteUrl).also { it.start(8080) }
+            lanDiscovery?.registerMasterServer(8080)
+        } else {
+            lanDiscovery?.discoverMasterServer { foundUrl -> discoveredMasterUrl = foundUrl }
+        }
+
+        val targetUrl = "$siteUrl/${BuildConfig.APP_ROLE}"
+        if (checkInternetAvailable()) {
+            webView.loadUrl(targetUrl)
+        } else {
+            val cachedHtml = getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
+                .getString("cached_html_${BuildConfig.APP_ROLE}", "") ?: ""
+            if (cachedHtml.isNotEmpty()) {
+                webView.loadDataWithBaseURL(siteUrl, cachedHtml, "text/html", "UTF-8", null)
+            } else {
+                webView.loadUrl(targetUrl)
+            }
+        }
+    }
+
+    private fun injectP2pBridgeScript() {
+        val js = "(function(){if(window.__ufeiBridgeInstalled)return;window.__ufeiBridgeInstalled=true;try{if(document.documentElement&&document.documentElement.outerHTML){AndroidPosBridge.savePageHtml(document.documentElement.outerHTML);}}catch(e){}const origFetch=window.fetch;window.fetch=async function(resource,init){const urlStr=(typeof resource==='string')?resource:(resource&&resource.url?resource.url:'');const p2pBase=AndroidPosBridge.getLocalP2pBase();if(urlStr.indexOf('/ff-pos/v1/')!==-1){try{const res=await origFetch(resource,init);if(res&&res.ok)return res;}catch(err){}if(p2pBase){const pathPart=urlStr.substring(urlStr.indexOf('/wp-json/ff-pos/v1/'));if(pathPart.indexOf('/wp-json/')===0){return origFetch(p2pBase+pathPart,init);}}}return origFetch(resource,init);};})();"
+        webView.evaluateJavascript(js, null)
+    }
+
+    private fun openRawBt(uri: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+        } catch (_: Exception) {
+            Toast.makeText(this, "Установите приложение RawBT для печати чеков", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun askChangeSiteUrl() {
+        val prefs = getSharedPreferences("ufei_pos_cfg", Context.MODE_PRIVATE)
+        val inp = EditText(this).apply { setText(prefs.getString("site_url", "https://ufei.ru")) }
         AlertDialog.Builder(this)
             .setTitle("Адрес сайта")
             .setView(inp)
             .setPositiveButton("Сохранить") { _, _ ->
                 var u = inp.text.toString().trim().trimEnd('/')
                 if (u.isNotEmpty()) {
-                    if (!u.startsWith("http://") && !u.startsWith("https://")) {
-                        u = "https://$u"
-                    }
+                    if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
                     prefs.edit().putString("site_url", u).apply()
                     recreate()
                 }
@@ -257,43 +181,3 @@ class MainActivity : AppCompatActivity() {
         localServer?.stop()
     }
 }
-
-
-        }
-
-        setContentView(frame)
-
-        // Запуск P2P-сервера на Кассе или автопоиск Кассы на остальных устройствах
-        lanDiscovery = LanDiscovery(this)
-        if (BuildConfig.IS_MASTER) {
-            localServer = LocalP2pServer(this, siteUrl).also { it.start(8080) }
-            lanDiscovery?.registerMasterServer(8080)
-        } else {
-            lanDiscovery?.discoverMasterServer { foundUrl ->
-                discoveredMasterUrl = foundUrl
-            }
-        }
-
-        val targetUrl = "$siteUrl/${BuildConfig.APP_ROLE}"
-        if (checkInternetAvailable()) {
-            webView.loadUrl(targetUrl)
-        } else {
-            val cachedHtml = getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
-                .getString("cached_html_${BuildConfig.APP_ROLE}", "") ?: ""
-            if (cachedHtml.isNotEmpty()) {
-                webView.loadDataWithBaseURL(siteUrl, cachedHtml, "text/html", "UTF-8", null)
-            } else {
-                webView.loadUrl(targetUrl)
-            }
-        }
-    }
-
-    private fun injectP2pBridgeScript() {
-        val js = """
-            (function() {
-                if (window.__ufeiBridgeInstalled) return;
-                window.__ufeiBridgeInstalled = true;
-                try {
-                    if (document.documentElement && document.documentElement.outerHTML) {
-                        AndroidPosBridge.savePageHtml(document.documentElement.outerHTML);
-                    }
