@@ -13,12 +13,53 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Normalize file paths
+      - name: Prepare clean project structure
         run: |
           mkdir -p app/src/main/res/xml app/src/main/java/ru/ufei/pos
           find . -name "network_security_config.xml" -exec cp {} app/src/main/res/xml/ \; 2>/dev/null || true
-          find . -name "AndroidManifest.xml" -exec cp {} app/src/main/ \; 2>/dev/null || true
-          find . -name "*.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
+          find . -name "LanDiscovery.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
+          find . -name "LocalP2pServer.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
+          find . -name "ChatDialog.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
+          find . -name "MainActivity.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
+          rm -rf app/app
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://android.com">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+              <queries>
+                  <package android:name="ru.a402d.rawbtprinter" />
+                  <intent>
+                      <action android:name="android.intent.action.VIEW" />
+                      <data android:scheme="rawbt" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:allowBackup="true"
+                  android:label="@string/app_name"
+                  android:networkSecurityConfig="@xml/network_security_config"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
