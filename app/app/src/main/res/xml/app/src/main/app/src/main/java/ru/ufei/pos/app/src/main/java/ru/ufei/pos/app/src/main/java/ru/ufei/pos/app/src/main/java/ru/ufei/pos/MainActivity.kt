@@ -1,9 +1,11 @@
 package ru.ufei.pos
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -14,6 +16,8 @@ import android.view.WindowManager
 import android.webkit.*
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 
 class MainActivity : AppCompatActivity() {
@@ -22,13 +26,34 @@ class MainActivity : AppCompatActivity() {
     private var localServer: LocalP2pServer? = null
     private var lanDiscovery: LanDiscovery? = null
     private var discoveredMasterUrl: String = ""
+    private var pendingWebPermission: PermissionRequest? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        ensureCameraPermission()
+
         val prefs = getSharedPreferences("ufei_pos_cfg", Context.MODE_PRIVATE)
         val savedUrl = prefs.getString("site_url", "") ?: ""
         if (savedUrl.isEmpty()) showUrlSetupScreen(prefs) else initWorkspace(savedUrl)
+    }
+
+    private fun ensureCameraPermission() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 101)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 101) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                pendingWebPermission?.grant(pendingWebPermission?.resources)
+            } else {
+                pendingWebPermission?.deny()
+            }
+            pendingWebPermission = null
+        }
     }
 
     private fun showUrlSetupScreen(prefs: android.content.SharedPreferences) {
@@ -78,7 +103,9 @@ class MainActivity : AppCompatActivity() {
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
             settings.allowFileAccess = true
+            settings.mediaPlaybackRequiresUserGesture = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(v: WebView?, r: WebResourceRequest?): Boolean {
                     val uri = r?.url ?: return false
@@ -97,9 +124,21 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             webChromeClient = object : WebChromeClient() {
-                override fun onPermissionRequest(r: PermissionRequest?) { r?.grant(r.resources) }
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    if (request == null) return
+                    runOnUiThread {
+                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            request.grant(request.resources)
+                        } else {
+                            pendingWebPermission = request
+                            ActivityCompat.requestPermissions(this@MainActivity, arrayOf(Manifest.permission.CAMERA), 101)
+                        }
+                    }
+                }
             }
+
             addJavascriptInterface(object {
                 @JavascriptInterface
                 fun savePageHtml(html: String) {
@@ -166,7 +205,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun injectP2pBridgeScript() {
-        val js = "(function(){if(window.__ufeiBridgeInstalled)return;window.__ufeiBridgeInstalled=true;try{if(document.documentElement&&document.documentElement.outerHTML){AndroidPosBridge.savePageHtml(document.documentElement.outerHTML);}}catch(e){}const origFetch=window.fetch;window.fetch=async function(resource,init){const urlStr=(typeof resource==='string')?resource:(resource&&resource.url?resource.url:'');const p2pBase=AndroidPosBridge.getLocalP2pBase();if(urlStr.indexOf('/ff-pos/v1/')!==-1){try{const res=await origFetch(resource,init);if(res&&res.ok)return res;}catch(err){}if(p2pBase){const pathPart=urlStr.substring(urlStr.indexOf('/wp-json/ff-pos/v1/'));if(pathPart.indexOf('/wp-json/')===0){return origFetch(p2pBase+pathPart,init);}}}return origFetch(resource,init);};})();"
+        val js = """
+            (function() {
+                if (window.__ufeiBridgeInstalled) return;
+                window.__ufeiBridgeInstalled = true;
+                try {
+                    if (document.documentElement && document.documentElement.outerHTML) {
+                        AndroidPosBridge.savePageHtml(document.documentElement.outerHTML);
+                    }
+                } catch(e) {}
+
+                const origFetch = window.fetch;
+                window.fetch = async function(resource, init) {
+                    const urlStr = (typeof resource === 'string') ? resource : (resource && resource.url ? resource.url : '');
+                    const p2pBase = AndroidPosBridge.getLocalP2pBase();
+                    if (urlStr.indexOf('ff-pos/v1') !== -1) {
+                        let endpoint = '';
+                        const idx = urlStr.indexOf('/ff-pos/v1');
+                        if (idx !== -1) {
+                            endpoint = '/wp-json' + urlStr.substring(idx).replace('&', '?');
+                        }
+                        if (!AndroidPosBridge.isDeviceOnline() && p2pBase && endpoint) {
+                            return origFetch(p2pBase + endpoint, init);
+                        }
+                        try {
+                            const res = await origFetch(resource, init);
+                            if (res && res.ok) return res;
+                        } catch (err) {}
+                        if (p2pBase && endpoint) {
+                            return origFetch(p2pBase + endpoint, init);
+                        }
+                    }
+                    return origFetch(resource, init);
+                };
+            })();
+        """.trimIndent()
         webView.evaluateJavascript(js, null)
     }
 
@@ -193,7 +266,8 @@ class MainActivity : AppCompatActivity() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val net = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+               caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     override fun onDestroy() {
