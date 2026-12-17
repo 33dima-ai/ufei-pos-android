@@ -1,0 +1,25 @@
+name: Build APKs
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p app/src/main/res/xml app/src/main/java/ru/ufei/pos
+          find . -name "network_security_config.xml" -exec cp {} app/src/main/res/xml/ \; 2>/dev/null || true
+          find . -name "AndroidManifest.xml" -exec cp {} app/src/main/ \; 2>/dev/null || true
+          find . -name "*.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
+          rm -rf app/app
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ufei-POS-4-Android-Apps
+          path: app/build/outputs/apk/*/debug/*.apk
