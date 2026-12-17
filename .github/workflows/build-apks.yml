@@ -23,7 +23,7 @@ jobs:
           find . -name "MainActivity.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
           rm -rf app/app
 
-          NS_URI="http://android.com""/apk/res/android"
+          NS_URI="http://schemas.""https://android.com"
           cat << EOF > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="$NS_URI">
