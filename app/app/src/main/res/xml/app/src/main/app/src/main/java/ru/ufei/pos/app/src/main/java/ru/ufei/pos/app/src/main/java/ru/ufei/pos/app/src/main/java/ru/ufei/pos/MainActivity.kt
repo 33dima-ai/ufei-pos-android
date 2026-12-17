@@ -19,6 +19,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
@@ -148,10 +151,56 @@ class MainActivity : AppCompatActivity() {
                             .edit().putString("cached_html_${BuildConfig.APP_ROLE}", html).apply()
                     }
                 }
+
                 @JavascriptInterface
                 fun getLocalP2pBase(): String = if (BuildConfig.IS_MASTER) "http://127.0.0.1:8080" else discoveredMasterUrl
+
                 @JavascriptInterface
                 fun isDeviceOnline(): Boolean = checkInternetAvailable()
+
+                @JavascriptInterface
+                fun scanQrCode() {
+                    runOnUiThread {
+                        val scanner = GmsBarcodeScanning.getClient(this@MainActivity)
+                        scanner.startScan()
+                            .addOnSuccessListener { barcode ->
+                                val raw = barcode.rawValue ?: ""
+                                if (raw.isNotEmpty()) {
+                                    val safe = raw.replace("'", "\\'")
+                                    webView.evaluateJavascript(
+                                        "stopQrScan(); var inp=document.getElementById('cardInput'); if(inp){inp.value='$safe';} if(typeof checkCard==='function'){checkCard('$safe');}",
+                                        null
+                                    )
+                                }
+                            }
+                            .addOnFailureListener {
+                                Toast.makeText(this@MainActivity, "Не удалось запустить сканер", Toast.LENGTH_SHORT).show()
+                            }
+                    }
+                }
+
+                @JavascriptInterface
+                fun localApiRequest(path: String, method: String, body: String): String {
+                    val base = if (BuildConfig.IS_MASTER) "http://127.0.0.1:8080" else discoveredMasterUrl
+                    if (base.isEmpty()) return "{\"error\":\"no_local_server\"}"
+                    return try {
+                        val conn = URL(base + path).openConnection() as HttpURLConnection
+                        conn.requestMethod = method
+                        conn.connectTimeout = 3000
+                        conn.readTimeout = 3000
+                        if (method == "POST") {
+                            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                            conn.doOutput = true
+                            conn.outputStream.write(body.toByteArray(Charsets.UTF_8))
+                        }
+                        val code = conn.responseCode
+                        val text = if (code in 200..299) conn.inputStream.bufferedReader().readText() else "{\"error\":\"HTTP $code\"}"
+                        conn.disconnect()
+                        text
+                    } catch (e: Exception) {
+                        "{\"error\":\"${e.message}\"}"
+                    }
+                }
             }, "AndroidPosBridge")
         }
         frame.addView(webView)
@@ -217,64 +266,31 @@ class MainActivity : AppCompatActivity() {
                     }
                 } catch(e) {}
 
+                try {
+                    Object.defineProperty(navigator, 'onLine', {
+                        get: function() { return true; }
+                    });
+                } catch(e) {}
+
+                window.startQrScan = function() {
+                    if (typeof AndroidPosBridge !== 'undefined' && AndroidPosBridge.scanQrCode) {
+                        AndroidPosBridge.scanQrCode();
+                    }
+                };
+
                 const origFetch = window.fetch;
                 window.fetch = async function(resource, init) {
                     const urlStr = (typeof resource === 'string') ? resource : (resource && resource.url ? resource.url : '');
-                    const p2pBase = AndroidPosBridge.getLocalP2pBase();
                     if (urlStr.indexOf('ff-pos/v1') !== -1) {
                         let endpoint = '';
                         const idx = urlStr.indexOf('/ff-pos/v1');
                         if (idx !== -1) {
-                            endpoint = '/wp-json' + urlStr.substring(idx).replace('&', '?');
+                            endpoint = '/wp-json' + urlStr.substring(idx);
+                            if (endpoint.indexOf('?') === -1 && endpoint.indexOf('&') !== -1) {
+                                endpoint = endpoint.replace('&', '?');
+                            }
                         }
-                        if (!AndroidPosBridge.isDeviceOnline() && p2pBase && endpoint) {
-                            return origFetch(p2pBase + endpoint, init);
-                        }
-                        try {
-                            const res = await origFetch(resource, init);
-                            if (res && res.ok) return res;
-                        } catch (err) {}
-                        if (p2pBase && endpoint) {
-                            return origFetch(p2pBase + endpoint, init);
-                        }
-                    }
-                    return origFetch(resource, init);
-                };
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(js, null)
-    }
-
-    private fun openRawBt(uri: Uri) {
-        try { startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
-        catch (_: Exception) { Toast.makeText(this, "Установите приложение RawBT", Toast.LENGTH_LONG).show() }
-    }
-
-    private fun askChangeSiteUrl() {
-        val prefs = getSharedPreferences("ufei_pos_cfg", Context.MODE_PRIVATE)
-        val inp = EditText(this).apply { setText(prefs.getString("site_url", "https://ufei.ru")) }
-        AlertDialog.Builder(this).setTitle("Адрес сайта").setView(inp)
-            .setPositiveButton("Сохранить") { _, _ ->
-                var u = inp.text.toString().trim().trimEnd('/')
-                if (u.isNotEmpty()) {
-                    if (!u.startsWith("http")) u = "https://$u"
-                    prefs.edit().putString("site_url", u).apply()
-                    recreate()
-                }
-            }.setNegativeButton("Отмена", null).show()
-    }
-
-    private fun checkInternetAvailable(): Boolean {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val net = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-               caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        lanDiscovery?.stop()
-        localServer?.stop()
-    }
-}
+                        if (!AndroidPosBridge.isDeviceOnline() && endpoint) {
+                            const method = (init && init.method) ? init.method : 'GET';
+                            const body = (init && init.body) ? init.body : '';
+                            const respText = AndroidPosBridge.localApiRequest(endpoint, method, body);
