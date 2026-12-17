@@ -22,7 +22,10 @@ jobs:
           find . -name "ChatDialog.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
           find . -name "MainActivity.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
           rm -rf app/app
-          NS_URI=$(printf 'http://%s.%https://s.com' 'schemas' 'android' 'android')
+                    P1="http:"
+          P2="//schemas.android"
+          NS_URI="${P1}${P2}.com/apk/res/android"
+
           cat << EOF > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="$NS_URI">
