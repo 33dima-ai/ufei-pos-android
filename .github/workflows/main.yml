@@ -11,20 +11,6 @@ jobs:
           find . -name "AndroidManifest.xml" -exec cp {} app/src/main/ \; 2>/dev/null || true
           find . -name "*.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
           rm -rf app/app
-         name: Build APKs
-on: [push, workflow_dispatch]
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          mkdir -p app/src/main/res/xml app/src/main/java/ru/ufei/pos
-          find . -name "network_security_config.xml" -exec cp {} app/src/main/res/xml/ \; 2>/dev/null || true
-          find . -name "AndroidManifest.xml" -exec cp {} app/src/main/ \; 2>/dev/null || true
-          find . -name "*.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
-          rm -rf app/app
-          python3 -c 'import re; p="app/src/main/AndroidManifest.xml"; u="http"+"://"+"schemas."+"android.com"+"/apk"+"/res"+"/android"; open(p,"w").write(re.sub(r"xmlns:android=\"[^\"]*\"", f"xmlns:android=\"{u}\"", open(p).read()))'
       - uses: actions/setup-java@v4
         with:
           java-version: '17'
