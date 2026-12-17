@@ -121,6 +121,7 @@ class MainActivity : AppCompatActivity() {
                         val html = getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
                             .getString("cached_html_${BuildConfig.APP_ROLE}", "") ?: ""
                         if (html.isNotEmpty()) v?.loadDataWithBaseURL(siteUrl, html, "text/html", "UTF-8", null)
+                        else if (discoveredMasterUrl.isNotEmpty() && BuildConfig.APP_ROLE == "app") v?.loadUrl("$discoveredMasterUrl/app")
                     }
                 }
             }
@@ -199,10 +200,9 @@ class MainActivity : AppCompatActivity() {
         } else {
             val html = getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
                 .getString("cached_html_${BuildConfig.APP_ROLE}", "") ?: ""
-                        if (html.isNotEmpty()) webView.loadDataWithBaseURL(siteUrl, html, "text/html", "UTF-8", null)
+            if (html.isNotEmpty()) webView.loadDataWithBaseURL(siteUrl, html, "text/html", "UTF-8", null)
             else if (discoveredMasterUrl.isNotEmpty() && BuildConfig.APP_ROLE == "app") webView.loadUrl("$discoveredMasterUrl/app")
             else webView.loadUrl(target)
-
         }
     }
 
