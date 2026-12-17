@@ -69,7 +69,6 @@ class MainActivity : AppCompatActivity() {
         root.addView(btn)
         setContentView(root)
     }
-
     @SuppressLint("SetJavaScriptEnabled")
     private fun initWorkspace(siteUrl: String) {
         val frame = FrameLayout(this)
