@@ -21,3 +21,4 @@ jobs:
         with:
           name: Ufei-POS-4-Android-Apps
           path: app/build/outputs/apk/*/debug/*.apk
+ 
