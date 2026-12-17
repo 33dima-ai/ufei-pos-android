@@ -1,0 +1,41 @@
+name: Build 4 Ufei POS APKs
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Normalize file paths
+        run: |
+          mkdir -p app/src/main/res/xml app/src/main/java/ru/ufei/pos
+          find . -name "network_security_config.xml" -exec cp {} app/src/main/res/xml/ \; 2>/dev/null || true
+          find . -name "AndroidManifest.xml" -exec cp {} app/src/main/ \; 2>/dev/null || true
+          find . -name "*.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APKs for all 4 roles
+        run: gradle assembleDebug
+
+      - name: Upload 4 APKs archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ufei-POS-4-Android-Apps
+          path: app/build/outputs/apk/*/debug/*.apk
