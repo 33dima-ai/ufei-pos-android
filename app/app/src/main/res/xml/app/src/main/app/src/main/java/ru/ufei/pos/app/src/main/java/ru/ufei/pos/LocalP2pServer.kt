@@ -65,16 +65,29 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                 }
 
                 get("/wp-json/ff-pos/v1/kitchen") {
-                    val orders = getLocalOrdersJson()
+                    val all = getLocalOrdersJson()
+                    val active = JSONArray()
+                    for (i in 0 until all.length()) {
+                        val o = all.getJSONObject(i)
+                        val st = o.optString("status")
+                        if (st == "new_online" || st == "cooking" || st == "ready") active.put(o)
+                    }
                     val resp = JSONObject().apply {
-                        put("orders", orders)
+                        put("orders", active)
                         put("recipes", JSONObject())
                     }
                     call.respondText(resp.toString(), ContentType.Application.Json)
                 }
 
                 get("/wp-json/ff-pos/v1/public-queue") {
-                    call.respondText(getLocalOrdersJson().toString(), ContentType.Application.Json)
+                    val all = getLocalOrdersJson()
+                    val q = JSONArray()
+                    for (i in 0 until all.length()) {
+                        val o = all.getJSONObject(i)
+                        val st = o.optString("status")
+                        if (st == "cooking" || st == "ready") q.put(o)
+                    }
+                    call.respondText(q.toString(), ContentType.Application.Json)
                 }
 
                 get("/wp-json/ff-pos/v1/online-orders") {
@@ -87,8 +100,31 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                     call.respondText(online.toString(), ContentType.Application.Json)
                 }
 
+                get("/wp-json/ff-pos/v1/history") {
+                    val all = getLocalOrdersJson()
+                    val rev = JSONArray()
+                    for (i in all.length() - 1 downTo 0) rev.put(all.getJSONObject(i))
+                    call.respondText(rev.toString(), ContentType.Application.Json)
+                }
                 post("/wp-json/ff-pos/v1/checkout") {
                     val reqObj = JSONObject(call.receiveText())
+                    val existingId = reqObj.optInt("existing_order_id", 0)
+                    val list = getLocalOrdersJson()
+
+                    if (existingId > 0) {
+                        for (i in 0 until list.length()) {
+                            val o = list.getJSONObject(i)
+                            if (o.optInt("id") == existingId) {
+                                o.put("status", "done")
+                                o.put("payment_method", reqObj.optString("payment_method", "cash"))
+                                o.put("synced", false)
+                            }
+                        }
+                        saveLocalOrdersJson(list)
+                        call.respondText("{\"ok\":true,\"order_id\":$existingId}", ContentType.Application.Json)
+                        return@post
+                    }
+
                     val nextId = prefs.getInt("local_order_seq", 5000) + 1
                     prefs.edit().putInt("local_order_seq", nextId).apply()
 
@@ -98,9 +134,12 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
 
                     val items = reqObj.optJSONArray("items") ?: JSONArray()
                     var total = 0.0
+                    val descParts = mutableListOf<String>()
                     for (i in 0 until items.length()) {
                         val it = items.getJSONObject(i)
-                        total += it.optDouble("price", 0.0) * it.optInt("qty", 1)
+                        val q = it.optInt("qty", 1)
+                        total += it.optDouble("price", 0.0) * q
+                        descParts.add("${it.optString("name", "Позиция")} ×$q")
                     }
                     total = maxOf(0.0, total - reqObj.optDouble("discount_sum", 0.0)) + reqObj.optDouble("tips", 0.0)
 
@@ -109,18 +148,21 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                         put("status", status)
                         put("source", src)
                         put("total", total)
+                        put("discount", reqObj.optDouble("discount_sum", 0.0))
+                        put("payment_method", reqObj.optString("payment_method", "cash"))
+                        put("payment", if (reqObj.optString("payment_method") == "card") "Карта" else "Наличные")
                         put("created_at", timeStr)
                         put("time", timeStr)
                         put("customer_name", reqObj.optString("customer_name", "Гость"))
                         put("customer_phone", reqObj.optString("customer_phone", ""))
                         put("items", items)
+                        put("items_text", descParts.joinToString(", "))
                         put("raw_payload", reqObj)
                         put("synced", false)
                     }
 
-                    val list = getLocalOrdersJson()
                     list.put(orderRecord)
-                    prefs.edit().putString("local_orders", list.toString()).apply()
+                    saveLocalOrdersJson(list)
 
                     val res = JSONObject().apply {
                         put("ok", true)
@@ -141,7 +183,7 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                             o.put("status", newSt)
                         }
                     }
-                    prefs.edit().putString("local_orders", list.toString()).apply()
+                    saveLocalOrdersJson(list)
                     call.respondText("{\"ok\":true}", ContentType.Application.Json)
                 }
             }
@@ -150,14 +192,20 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
         scope.launch {
             while (isActive) {
                 syncWithRemoteSite()
-                delay(15_000)
+                delay(12_000)
             }
         }
     }
 
+    @Synchronized
     private fun getLocalOrdersJson(): JSONArray {
         val raw = prefs.getString("local_orders", "[]") ?: "[]"
         return try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+    }
+
+    @Synchronized
+    private fun saveLocalOrdersJson(arr: JSONArray) {
+        prefs.edit().putString("local_orders", arr.toString()).commit()
     }
 
     private fun syncWithRemoteSite() {
@@ -192,9 +240,7 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                     postConn.disconnect()
                 }
             }
-            if (changed) {
-                prefs.edit().putString("local_orders", list.toString()).apply()
-            }
+            if (changed) saveLocalOrdersJson(list)
         } catch (_: Exception) {}
     }
 
