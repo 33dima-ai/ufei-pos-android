@@ -11,6 +11,7 @@ jobs:
           find . -name "AndroidManifest.xml" -exec cp {} app/src/main/ \; 2>/dev/null || true
           find . -name "*.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
           rm -rf app/app
+          sed -i 's|xmlns:android="[^"]*"|xmlns:android="http://schemas.''https://android.com"|g' app/src/main/AndroidManifest.xml
       - uses: actions/setup-java@v4
         with:
           java-version: '17'
