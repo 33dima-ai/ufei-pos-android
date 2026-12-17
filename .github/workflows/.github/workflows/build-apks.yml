@@ -1,5 +1,9 @@
 name: Build APKs
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -10,7 +14,22 @@ jobs:
           find . -name "network_security_config.xml" -exec cp {} app/src/main/res/xml/ \; 2>/dev/null || true
           find . -name "*.kt" -exec cp {} app/src/main/java/ru/ufei/pos/ \; 2>/dev/null || true
           rm -rf app/app
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://%s.%https://s.com">\n<uses-permission android:name="android.permission.INTERNET" />\n<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />\n<uses-permission android:name="android.permission.CAMERA" />\n<uses-permission android:name="android.permission.WAKE_LOCK" />\n<queries><package android:name="ru.a402d.rawbtprinter" /><intent><action android:name="android.intent.action.VIEW" /><data android:scheme="rawbt" /></intent></queries>\n<application android:allowBackup="true" android:label="@string/app_name" android:networkSecurityConfig="@xml/network_security_config" android:usesCleartextTraffic="true" android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar">\n<activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">\n<intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>\n</activity></application></manifest>\n' 'schemas' 'android' > app/src/main/AndroidManifest.xml
+          P1="http:"
+          P2="//schemas.android"
+          NS="${P1}${P2}.com/apk/res/android"
+          echo '<?xml version="1.0" encoding="utf-8"?>' > app/src/main/AndroidManifest.xml
+          echo "<manifest xmlns:android=\"$NS\">" >> app/src/main/AndroidManifest.xml
+          echo '<uses-permission android:name="android.permission.INTERNET" />' >> app/src/main/AndroidManifest.xml
+          echo '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />' >> app/src/main/AndroidManifest.xml
+          echo '<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />' >> app/src/main/AndroidManifest.xml
+          echo '<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />' >> app/src/main/AndroidManifest.xml
+          echo '<uses-permission android:name="android.permission.CAMERA" />' >> app/src/main/AndroidManifest.xml
+          echo '<uses-permission android:name="android.permission.WAKE_LOCK" />' >> app/src/main/AndroidManifest.xml
+          echo '<queries><package android:name="ru.a402d.rawbtprinter" /><intent><action android:name="android.intent.action.VIEW" /><data android:scheme="rawbt" /></intent></queries>' >> app/src/main/AndroidManifest.xml
+          echo '<application android:allowBackup="true" android:label="@string/app_name" android:networkSecurityConfig="@xml/network_security_config" android:usesCleartextTraffic="true" android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar">' >> app/src/main/AndroidManifest.xml
+          echo '<activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">' >> app/src/main/AndroidManifest.xml
+          echo '<intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>' >> app/src/main/AndroidManifest.xml
+          echo '</activity></application></manifest>' >> app/src/main/AndroidManifest.xml
       - uses: actions/setup-java@v4
         with:
           java-version: '17'
