@@ -214,6 +214,13 @@ class MainActivity : AppCompatActivity() {
                     setMargins(28, 28, 28, 28)
                 }
                 setOnClickListener {
+                                       val role = when (BuildConfig.APP_ROLE) {
+                        "pos" -> "Касса"
+                        "kitchen" -> "Кухня"
+                        "courier" -> "Курьер"
+                        else -> "Сотрудник"
+                    }
+
                     val role = if (BuildConfig.IS_MASTER) "Касса" else "Кухня"
                     ChatDialog(this@MainActivity, role) {
                         if (BuildConfig.IS_MASTER) "http://127.0.0.1:8080" else discoveredMasterUrl
@@ -245,6 +252,11 @@ class MainActivity : AppCompatActivity() {
 
         val target = "$siteUrl/${BuildConfig.APP_ROLE}"
         if (checkInternetAvailable()) {
+                   if (checkInternetAvailable()) {
+            webView.clearCache(true)
+            webView.loadUrl(target)
+        }
+
             webView.loadUrl(target)
         } else {
             val html = getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
