@@ -291,6 +291,16 @@ class MainActivity : AppCompatActivity() {
         catch (_: Exception) { Toast.makeText(this, "Установите приложение RawBT", Toast.LENGTH_LONG).show() }
     }
 
+       private fun injectP2pBridgeScript() {
+        val js = "(function(){if(window.__ufeiBridgeInstalled)return;window.__ufeiBridgeInstalled=true;setTimeout(function(){try{if(document.documentElement&&document.documentElement.outerHTML){AndroidPosBridge.savePageHtml(document.documentElement.outerHTML);}}catch(e){}},2000);window.startQrScan=function(){if(typeof AndroidPosBridge!=='undefined'&&AndroidPosBridge.scanQrCode){AndroidPosBridge.scanQrCode();}};const origFetch=window.fetch;window.fetch=async function(resource,init){const urlStr=(typeof resource==='string')?resource:(resource&&resource.url?resource.url:'');const p2pBase=AndroidPosBridge.getLocalP2pBase();if(urlStr.indexOf('ff-pos/v1')!==-1){try{const res=await origFetch(resource,init);if(res&&res.ok)return res;}catch(err){}if(p2pBase){let endpoint='';const idx=urlStr.indexOf('/ff-pos/v1');if(idx!==-1){endpoint='/wp-json'+urlStr.substring(idx);if(endpoint.indexOf('?')===-1&&endpoint.indexOf('&')!==-1){endpoint=endpoint.replace('&','?');}}if(endpoint){return origFetch(p2pBase+endpoint,init);}}}return origFetch(resource,init);};})();"
+        webView.evaluateJavascript(js, null)
+    }
+
+    private fun openRawBt(uri: Uri) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
+        catch (_: Exception) { Toast.makeText(this, "Установите приложение RawBT", Toast.LENGTH_LONG).show() }
+    }
+
     private fun askChangeSiteUrl() {
         val prefs = getSharedPreferences("ufei_pos_cfg", Context.MODE_PRIVATE)
         val inp = EditText(this).apply { setText(prefs.getString("site_url", "https://ufei.ru")) }
