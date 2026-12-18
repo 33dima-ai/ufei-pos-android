@@ -287,6 +287,11 @@ class MainActivity : AppCompatActivity() {
         catch (_: Exception) { Toast.makeText(this, "Установите приложение RawBT", Toast.LENGTH_LONG).show() }
     }
 
+       private fun openRawBt(uri: Uri) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
+        catch (_: Exception) { Toast.makeText(this, "Установите приложение RawBT", Toast.LENGTH_LONG).show() }
+    }
+
     private fun askChangeSiteUrl() {
         val prefs = getSharedPreferences("ufei_pos_cfg", Context.MODE_PRIVATE)
         val inp = EditText(this).apply { setText(prefs.getString("site_url", "https://ufei.ru")) }
