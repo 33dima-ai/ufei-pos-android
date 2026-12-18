@@ -88,15 +88,18 @@ jobs:
           </vector>
           EOF
 
-      - uses: actions/setup-java@v4
+            - uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
-      - run: gradle assembleDebug
+      - name: Generate Release Keystore
+        run: |
+          keytool -genkey -v -keystore app/release.keystore -alias ufeipos -keyalg RSA -keysize 2048 -validity 10000 -storepass ufei2026pos -keypass ufei2026pos -dname "CN=Ufei Food POS, OU=POS, O=Ufei, L=Moscow, S=Moscow, C=RU"
+      - run: gradle assembleRelease
       - uses: actions/upload-artifact@v4
         with:
-          name: Ufei-POS-5-Android-Apps
-          path: app/build/outputs/apk/*/debug/*.apk
+          name: Ufei-POS-5-Release-APKs
+          path: app/build/outputs/apk/*/release/*-release.apk
