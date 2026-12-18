@@ -251,7 +251,18 @@ class MainActivity : AppCompatActivity() {
 
         val target = "$siteUrl/${BuildConfig.APP_ROLE}"
         if (checkInternetAvailable()) {
-                   if (checkInternetAvailable()) {
+                          val target = "$siteUrl/${BuildConfig.APP_ROLE}"
+        if (checkInternetAvailable()) {
+            webView.clearCache(true)
+            webView.loadUrl(target)
+        } else {
+            val html = getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
+                .getString("cached_html_${BuildConfig.APP_ROLE}", "") ?: ""
+            if (html.isNotEmpty()) webView.loadDataWithBaseURL(siteUrl, html, "text/html", "UTF-8", null)
+            else if (discoveredMasterUrl.isNotEmpty() && BuildConfig.APP_ROLE == "app") webView.loadUrl("$discoveredMasterUrl/app")
+            else webView.loadUrl(target)
+        }
+
             webView.clearCache(true)
             webView.loadUrl(target)
         }
