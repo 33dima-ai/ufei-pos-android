@@ -221,7 +221,6 @@ class MainActivity : AppCompatActivity() {
                         else -> "Сотрудник"
                     }
 
-                    val role = if (BuildConfig.IS_MASTER) "Касса" else "Кухня"
                     ChatDialog(this@MainActivity, role) {
                         if (BuildConfig.IS_MASTER) "http://127.0.0.1:8080" else discoveredMasterUrl
                     }.show()
