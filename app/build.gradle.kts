@@ -49,6 +49,14 @@ android {
             buildConfigField("boolean", "IS_MASTER", "false")
             buildConfigField("boolean", "HAS_CHAT", "false")
         }
+        create("courier") {
+            dimension = "role"
+            applicationIdSuffix = ".courier"
+            resValue("string", "app_name", "Ufei POS: Курьер")
+            buildConfigField("String", "APP_ROLE", "\"courier\"")
+            buildConfigField("boolean", "IS_MASTER", "false")
+            buildConfigField("boolean", "HAS_CHAT", "true")
+        }
     }
 
     buildFeatures {
