@@ -14,6 +14,21 @@ android {
         versionCode = 1
         versionName = "1.4.6"
     }
+    signingConfigs {
+        create("release") {
+            storeFile = file("release.keystore")
+            storePassword = System.getenv("KEYSTORE_PASS") ?: "ufei2026pos"
+            keyAlias = "ufeipos"
+            keyPassword = System.getenv("KEYSTORE_PASS") ?: "ufei2026pos"
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
 
     flavorDimensions += "role"
     productFlavors {
