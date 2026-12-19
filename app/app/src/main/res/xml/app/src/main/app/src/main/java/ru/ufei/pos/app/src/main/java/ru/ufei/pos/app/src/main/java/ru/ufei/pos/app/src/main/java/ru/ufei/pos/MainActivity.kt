@@ -141,9 +141,29 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            addJavascriptInterface(object {
-                @JavascriptInterface
-                fun savePageHtml(html: String) {
+                           @JavascriptInterface
+                fun localApiRequest(path: String, method: String, body: String): String {
+                    val base = if (BuildConfig.IS_MASTER) "http://127.0.0.1:8080" else discoveredMasterUrl
+                    if (base.isEmpty()) return "{\"error\":\"no_local_server\"}"
+                    return try {
+                        val conn = java.net.URL(base + path).openConnection() as java.net.HttpURLConnection
+                        conn.requestMethod = method
+                        conn.connectTimeout = 1500
+                        conn.readTimeout = 2000
+                        if (method == "POST") {
+                            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                            conn.doOutput = true
+                            conn.outputStream.write(body.toByteArray(Charsets.UTF_8))
+                        }
+                        val code = conn.responseCode
+                        val text = if (code in 200..299) conn.inputStream.bufferedReader().readText() else "{\"error\":\"HTTP $code\"}"
+                        conn.disconnect()
+                        text
+                    } catch (e: Exception) {
+                        "{\"error\":\"${e.message}\"}"
+                    }
+                }
+ {
                     if (html.length > 500) {
                         getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
                             .edit().putString("cached_html_${BuildConfig.APP_ROLE}", html).apply()
