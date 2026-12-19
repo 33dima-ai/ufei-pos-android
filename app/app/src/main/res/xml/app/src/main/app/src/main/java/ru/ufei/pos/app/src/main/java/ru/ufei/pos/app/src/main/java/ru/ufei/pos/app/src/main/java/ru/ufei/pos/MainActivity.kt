@@ -311,6 +311,11 @@ class MainActivity : AppCompatActivity() {
             }.setNegativeButton("Отмена", null).show()
     }
 
-    override fun onDestroy() {
+       override fun onDestroy() {
         super.onDestroy()
         netScope.cancel()
+        lanDiscovery?.stop()
+        localServer?.stop()
+    }
+}
+
