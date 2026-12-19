@@ -265,6 +265,36 @@ class MainActivity : AppCompatActivity() {
         val js = "(function(){if(window.__ufeiBridgeInstalled)return;window.__ufeiBridgeInstalled=true;setTimeout(function(){try{if(document.documentElement&&document.documentElement.outerHTML){AndroidPosBridge.savePageHtml(document.documentElement.outerHTML);}}catch(e){}},1500);window.startQrScan=function(){if(typeof AndroidPosBridge!=='undefined'&&AndroidPosBridge.scanQrCode){AndroidPosBridge.scanQrCode();}};const origFetch=window.fetch;window.fetch=async function(resource,init){const urlStr=(typeof resource==='string')?resource:(resource&&resource.url?resource.url:'');if(urlStr.indexOf('ff-pos/v1')!==-1){let endpoint='';const idx=urlStr.indexOf('/ff-pos/v1');if(idx!==-1){endpoint='/wp-json'+urlStr.substring(idx);if(endpoint.indexOf('?')===-1&&endpoint.indexOf('&')!==-1){endpoint=endpoint.replace('&','?');}}const method=(init&&init.method)?init.method:'GET';const body=(init&&init.body)?init.body:'';if(!AndroidPosBridge.isDeviceOnline()&&endpoint){const txt=AndroidPosBridge.localApiRequest(endpoint,method,body);return new Response(txt,{status:200,headers:{'Content-Type':'application/json'}});}try{const ctrl=new AbortController();const t=setTimeout(()=>ctrl.abort(),2500);const opts=Object.assign({},init||{},{signal:ctrl.signal});const res=await origFetch(resource,opts);clearTimeout(t);if(res&&res.ok)return res;}catch(err){}if(endpoint){const txt=AndroidPosBridge.localApiRequest(endpoint,method,body);return new Response(txt,{status:200,headers:{'Content-Type':'application/json'}});}}return origFetch(resource,init);};})();"
         webView.evaluateJavascript(js, null)
     }
-
     private fun openRawBt(uri: Uri) {
         try { startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
+        catch (_: Exception) { Toast.makeText(this, "Установите приложение RawBT", Toast.LENGTH_LONG).show() }
+    }
+
+    private fun askChangeSiteUrl() {
+        val prefs = getSharedPreferences("ufei_pos_cfg", Context.MODE_PRIVATE)
+        val inp = EditText(this).apply { setText(prefs.getString("site_url", "https://ufei.ru")) }
+        AlertDialog.Builder(this).setTitle("Адрес сайта").setView(inp)
+            .setPositiveButton("Сохранить") { _, _ ->
+                var u = inp.text.toString().trim().trimEnd('/')
+                if (u.isNotEmpty()) {
+                    if (!u.startsWith("http")) u = "https://$u"
+                    prefs.edit().putString("site_url", u).apply()
+                    recreate()
+                }
+            }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun checkInternetAvailable(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+               caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        lanDiscovery?.stop()
+        localServer?.stop()
+    }
+}
