@@ -7,8 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -20,6 +18,9 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import kotlinx.coroutines.*
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
@@ -28,6 +29,10 @@ class MainActivity : AppCompatActivity() {
     private var lanDiscovery: LanDiscovery? = null
     private var discoveredMasterUrl: String = ""
     private var pendingWebPermission: PermissionRequest? = null
+
+    @Volatile
+    private var isRealInternetOk: Boolean = false
+    private val netScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,9 +100,46 @@ class MainActivity : AppCompatActivity() {
         root.addView(btn)
         setContentView(root)
     }
+
+    private fun startRealInternetMonitor(siteUrl: String) {
+        netScope.launch {
+            while (isActive) {
+                val reachable = pingSite(siteUrl)
+                val changed = (reachable != isRealInternetOk)
+                isRealInternetOk = reachable
+                if (changed) {
+                    withContext(Dispatchers.Main) {
+                        if (::webView.isInitialized) {
+                            webView.evaluateJavascript(
+                                "window.__ufeiRealOnline=${reachable};if(typeof updateNetBadge==='function')updateNetBadge();",
+                                null
+                            )
+                        }
+                    }
+                }
+                delay(4000)
+            }
+        }
+    }
+
+    private fun pingSite(siteUrl: String): Boolean {
+        return try {
+            val conn = URL("$siteUrl/wp-json/ff-pos/v1/promotions").openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 1300
+            conn.readTimeout = 1300
+            conn.useCaches = false
+            val code = conn.responseCode
+            conn.disconnect()
+            code == 200
+        } catch (_: Exception) {
+            false
+        }
+    }
     @SuppressLint("SetJavaScriptEnabled")
     private fun initWorkspace(siteUrl: String) {
-        val onlineNow = checkInternetAvailable()
+        startRealInternetMonitor(siteUrl)
+
         val frame = FrameLayout(this)
         webView = WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(-1, -1)
@@ -107,7 +149,7 @@ class MainActivity : AppCompatActivity() {
             settings.allowFileAccess = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            settings.cacheMode = if (onlineNow) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ELSE_NETWORK
+            settings.cacheMode = WebSettings.LOAD_NO_CACHE
 
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(v: WebView?, r: WebResourceRequest?): Boolean {
@@ -157,7 +199,7 @@ class MainActivity : AppCompatActivity() {
                 fun getLocalP2pBase(): String = if (BuildConfig.IS_MASTER) "http://127.0.0.1:8080" else discoveredMasterUrl
 
                 @JavascriptInterface
-                fun isDeviceOnline(): Boolean = checkInternetAvailable()
+                fun isDeviceOnline(): Boolean = isRealInternetOk
 
                 @JavascriptInterface
                 fun scanQrCode() {
@@ -230,17 +272,23 @@ class MainActivity : AppCompatActivity() {
         val cachedHtml = getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
             .getString("cached_html_${BuildConfig.APP_ROLE}", "") ?: ""
 
-        if (onlineNow) {
-            webView.loadUrl(target)
-        } else if (cachedHtml.isNotEmpty()) {
+        // Если есть сохранённая офлайн-копия — открываем её мгновенно, параллельно проверяя сайт
+        if (cachedHtml.isNotEmpty()) {
             webView.loadDataWithBaseURL(siteUrl, cachedHtml, "text/html", "UTF-8", null)
+            netScope.launch {
+                val ok = pingSite(siteUrl)
+                isRealInternetOk = ok
+                if (ok) {
+                    withContext(Dispatchers.Main) { webView.loadUrl(target) }
+                }
+            }
         } else {
             webView.loadUrl(target)
         }
     }
 
     private fun injectP2pBridgeScript() {
-        val js = "(function(){if(window.__ufeiBridgeInstalled)return;window.__ufeiBridgeInstalled=true;try{Object.defineProperty(navigator,'onLine',{get:function(){return true;}});}catch(e){}setTimeout(async function(){try{if(!AndroidPosBridge.isDeviceOnline())return;const docClone=document.documentElement.cloneNode(true);const scripts=docClone.querySelectorAll('script[src]');for(let s of scripts){try{const r=await fetch(s.src);if(r.ok){const code=await r.text();const inline=document.createElement('script');inline.textContent=code;s.replaceWith(inline);}}catch(e){}}AndroidPosBridge.savePageHtml('<!DOCTYPE html>'+docClone.outerHTML);}catch(e){}},2000);window.startQrScan=function(){if(typeof AndroidPosBridge!=='undefined'&&AndroidPosBridge.scanQrCode){AndroidPosBridge.scanQrCode();}};const origFetch=window.fetch;window.fetch=async function(resource,init){const urlStr=(typeof resource==='string')?resource:(resource&&resource.url?resource.url:'');if(urlStr.indexOf('ff-pos/v1')!==-1){const p2pBase=AndroidPosBridge.getLocalP2pBase();let endpoint='';const idx=urlStr.indexOf('/ff-pos/v1');if(idx!==-1){endpoint='/wp-json'+urlStr.substring(idx);if(endpoint.indexOf('?')===-1&&endpoint.indexOf('&')!==-1){endpoint=endpoint.replace('&','?');}}if(!AndroidPosBridge.isDeviceOnline()&&p2pBase&&endpoint){return origFetch(p2pBase+endpoint,init);}try{const ctrl=new AbortController();const t=setTimeout(()=>ctrl.abort(),1500);const opts=Object.assign({},init||{},{signal:ctrl.signal});const res=await origFetch(resource,opts);clearTimeout(t);if(res&&res.ok)return res;}catch(err){}if(p2pBase&&endpoint){return origFetch(p2pBase+endpoint,init);}}return origFetch(resource,init);};})();"
+        val js = "(function(){if(window.__ufeiBridgeInstalled)return;window.__ufeiBridgeInstalled=true;window.__ufeiRealOnline=AndroidPosBridge.isDeviceOnline();try{Object.defineProperty(navigator,'onLine',{get:function(){return AndroidPosBridge.isDeviceOnline();}});}catch(e){}setTimeout(async function(){try{if(!AndroidPosBridge.isDeviceOnline())return;const docClone=document.documentElement.cloneNode(true);const scripts=docClone.querySelectorAll('script[src]');for(let s of scripts){try{const r=await fetch(s.src);if(r.ok){const code=await r.text();const inline=document.createElement('script');inline.textContent=code;s.replaceWith(inline);}}catch(e){}}AndroidPosBridge.savePageHtml('<!DOCTYPE html>'+docClone.outerHTML);}catch(e){}},2000);window.startQrScan=function(){if(typeof AndroidPosBridge!=='undefined'&&AndroidPosBridge.scanQrCode){AndroidPosBridge.scanQrCode();}};const origFetch=window.fetch;window.fetch=async function(resource,init){const urlStr=(typeof resource==='string')?resource:(resource&&resource.url?resource.url:'');if(urlStr.indexOf('ff-pos/v1')!==-1){const p2pBase=AndroidPosBridge.getLocalP2pBase();let endpoint='';const idx=urlStr.indexOf('/ff-pos/v1');if(idx!==-1){endpoint='/wp-json'+urlStr.substring(idx);if(endpoint.indexOf('?')===-1&&endpoint.indexOf('&')!==-1){endpoint=endpoint.replace('&','?');}}if(!AndroidPosBridge.isDeviceOnline()&&p2pBase&&endpoint){return origFetch(p2pBase+endpoint,init);}try{const ctrl=new AbortController();const t=setTimeout(()=>ctrl.abort(),1300);const opts=Object.assign({},init||{},{signal:ctrl.signal,cache:'no-store'});const res=await origFetch(resource,opts);clearTimeout(t);if(res&&res.ok)return res;}catch(err){}if(p2pBase&&endpoint){return origFetch(p2pBase+endpoint,init);}}return origFetch(resource,init);};})();"
         webView.evaluateJavascript(js, null)
     }
 
@@ -263,17 +311,6 @@ class MainActivity : AppCompatActivity() {
             }.setNegativeButton("Отмена", null).show()
     }
 
-        private fun checkInternetAvailable(): Boolean {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val net = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-               caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-    }
-
     override fun onDestroy() {
         super.onDestroy()
-        lanDiscovery?.stop()
-        localServer?.stop()
-    }
-}
+        netScope.cancel()
