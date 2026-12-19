@@ -255,10 +255,11 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
         prefs.edit().putString("local_orders", arr.toString()).commit()
     }
 
-    private fun syncWithRemoteSite() {
+       private fun syncWithRemoteSite() {
         val base = remoteSiteUrl.trimEnd('/')
         if (base.isEmpty()) return
         try {
+            // 1. Обновляем кэш меню
             val conn = URL("$base/wp-json/ff-pos/v1/menu").openConnection() as HttpURLConnection
             conn.connectTimeout = 4000
             conn.readTimeout = 4000
@@ -268,6 +269,61 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                     prefs.edit().putString("cached_menu", menuJson).apply()
                 }
             }
+            conn.disconnect()
+
+            // 2. Отправляем на сайт локальные заказы, созданные без интернета
+            val list = getLocalOrdersJson()
+            var changed = false
+            for (i in 0 until list.length()) {
+                val ord = list.getJSONObject(i)
+                if (!ord.optBoolean("synced", true) && ord.has("raw_payload")) {
+                    val postConn = URL("$base/wp-json/ff-pos/v1/checkout").openConnection() as HttpURLConnection
+                    postConn.requestMethod = "POST"
+                    postConn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    postConn.connectTimeout = 4000
+                    postConn.readTimeout = 4000
+                    postConn.doOutput = true
+                    postConn.outputStream.write(ord.getJSONObject("raw_payload").toString().toByteArray(Charsets.UTF_8))
+                    if (postConn.responseCode == 200) {
+                        ord.put("synced", true)
+                        changed = true
+                    }
+                    postConn.disconnect()
+                }
+            }
+            if (changed) saveLocalOrdersJson(list)
+
+            // 3. Подтягиваем с сайта текущие активные заказы (кухня + доставка), чтобы они не пропадали при обрыве сети
+            val kConn = URL("$base/wp-json/ff-pos/v1/kitchen").openConnection() as HttpURLConnection
+            kConn.connectTimeout = 4000
+            kConn.readTimeout = 4000
+            if (kConn.responseCode == 200) {
+                val kResp = JSONObject(kConn.inputStream.bufferedReader().readText())
+                val remoteOrders = kResp.optJSONArray("orders") ?: JSONArray()
+                val merged = JSONArray()
+
+                // Сначала сохраняем неотправленные локальные заказы (ID >= 5000)
+                val currentLocal = getLocalOrdersJson()
+                for (i in 0 until currentLocal.length()) {
+                    val loc = currentLocal.getJSONObject(i)
+                    if (!loc.optBoolean("synced", true)) {
+                        merged.put(loc)
+                    }
+                }
+
+                // Добавляем актуальные заказы с сайта с пометкой synced = true
+                for (i in 0 until remoteOrders.length()) {
+                    val rOrd = remoteOrders.getJSONObject(i)
+                    rOrd.put("synced", true)
+                    merged.put(rOrd)
+                }
+
+                saveLocalOrdersJson(merged)
+            }
+            kConn.disconnect()
+        } catch (_: Exception) {}
+    }
+
             conn.disconnect()
 
             val list = getLocalOrdersJson()
