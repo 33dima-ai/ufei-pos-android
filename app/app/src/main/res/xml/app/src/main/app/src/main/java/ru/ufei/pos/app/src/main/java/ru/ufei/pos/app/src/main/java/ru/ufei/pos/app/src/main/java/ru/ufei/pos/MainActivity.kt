@@ -20,8 +20,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
-import java.net.HttpURLConnection
-import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
@@ -99,6 +97,7 @@ class MainActivity : AppCompatActivity() {
     }
     @SuppressLint("SetJavaScriptEnabled")
     private fun initWorkspace(siteUrl: String) {
+        val onlineNow = checkInternetAvailable()
         val frame = FrameLayout(this)
         webView = WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(-1, -1)
@@ -108,6 +107,7 @@ class MainActivity : AppCompatActivity() {
             settings.allowFileAccess = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            settings.cacheMode = if (onlineNow) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ELSE_NETWORK
 
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(v: WebView?, r: WebResourceRequest?): Boolean {
@@ -123,8 +123,9 @@ class MainActivity : AppCompatActivity() {
                     if (r?.isForMainFrame == true) {
                         val html = getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
                             .getString("cached_html_${BuildConfig.APP_ROLE}", "") ?: ""
-                        if (html.isNotEmpty()) v?.loadDataWithBaseURL(siteUrl, html, "text/html", "UTF-8", null)
-                        else if (discoveredMasterUrl.isNotEmpty() && BuildConfig.APP_ROLE == "app") v?.loadUrl("$discoveredMasterUrl/app")
+                        if (html.isNotEmpty()) {
+                            v?.loadDataWithBaseURL(siteUrl, html, "text/html", "UTF-8", null)
+                        }
                     }
                 }
             }
@@ -146,7 +147,7 @@ class MainActivity : AppCompatActivity() {
             addJavascriptInterface(object {
                 @JavascriptInterface
                 fun savePageHtml(html: String) {
-                    if (html.length > 500) {
+                    if (html.length > 800 && !html.contains("ff_pin_input")) {
                         getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
                             .edit().putString("cached_html_${BuildConfig.APP_ROLE}", html).apply()
                     }
@@ -176,29 +177,6 @@ class MainActivity : AppCompatActivity() {
                             .addOnFailureListener {
                                 Toast.makeText(this@MainActivity, "Не удалось запустить сканер", Toast.LENGTH_SHORT).show()
                             }
-                    }
-                }
-
-                @JavascriptInterface
-                fun localApiRequest(path: String, method: String, body: String): String {
-                    val base = if (BuildConfig.IS_MASTER) "http://127.0.0.1:8080" else discoveredMasterUrl
-                    if (base.isEmpty()) return "{\"error\":\"no_local_server\"}"
-                    return try {
-                        val conn = URL(base + path).openConnection() as HttpURLConnection
-                        conn.requestMethod = method
-                        conn.connectTimeout = 1500
-                        conn.readTimeout = 2000
-                        if (method == "POST") {
-                            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                            conn.doOutput = true
-                            conn.outputStream.write(body.toByteArray(Charsets.UTF_8))
-                        }
-                        val code = conn.responseCode
-                        val text = if (code in 200..299) conn.inputStream.bufferedReader().readText() else "{\"error\":\"HTTP $code\"}"
-                        conn.disconnect()
-                        text
-                    } catch (e: Exception) {
-                        "{\"error\":\"${e.message}\"}"
                     }
                 }
             }, "AndroidPosBridge")
@@ -249,24 +227,24 @@ class MainActivity : AppCompatActivity() {
         }
 
         val target = "$siteUrl/${BuildConfig.APP_ROLE}"
-        if (checkInternetAvailable()) {
-            webView.clearCache(true)
+        val cachedHtml = getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
+            .getString("cached_html_${BuildConfig.APP_ROLE}", "") ?: ""
+
+        if (onlineNow) {
             webView.loadUrl(target)
+        } else if (cachedHtml.isNotEmpty()) {
+            webView.loadDataWithBaseURL(siteUrl, cachedHtml, "text/html", "UTF-8", null)
         } else {
-            val html = getSharedPreferences("ufei_pos_offline", Context.MODE_PRIVATE)
-                .getString("cached_html_${BuildConfig.APP_ROLE}", "") ?: ""
-            if (html.isNotEmpty()) webView.loadDataWithBaseURL(siteUrl, html, "text/html", "UTF-8", null)
-            else if (discoveredMasterUrl.isNotEmpty() && BuildConfig.APP_ROLE == "app") webView.loadUrl("$discoveredMasterUrl/app")
-            else webView.loadUrl(target)
+            webView.loadUrl(target)
         }
     }
 
     private fun injectP2pBridgeScript() {
-        val js = "(function(){if(window.__ufeiBridgeInstalled)return;window.__ufeiBridgeInstalled=true;try{Object.defineProperty(navigator,'onLine',{get:function(){return true;}});}catch(e){}setTimeout(function(){try{if(document.documentElement&&document.documentElement.outerHTML){AndroidPosBridge.savePageHtml(document.documentElement.outerHTML);}}catch(e){}},1500);window.startQrScan=function(){if(typeof AndroidPosBridge!=='undefined'&&AndroidPosBridge.scanQrCode){AndroidPosBridge.scanQrCode();}};const origFetch=window.fetch;window.fetch=async function(resource,init){const urlStr=(typeof resource==='string')?resource:(resource&&resource.url?resource.url:'');if(urlStr.indexOf('ff-pos/v1')!==-1){let endpoint='';const idx=urlStr.indexOf('/ff-pos/v1');if(idx!==-1){endpoint='/wp-json'+urlStr.substring(idx);if(endpoint.indexOf('?')===-1&&endpoint.indexOf('&')!==-1){endpoint=endpoint.replace('&','?');}}const method=(init&&init.method)?init.method:'GET';const body=(init&&init.body)?init.body:'';if(!AndroidPosBridge.isDeviceOnline()&&endpoint){const txt=AndroidPosBridge.localApiRequest(endpoint,method,body);return new Response(txt,{status:200,headers:{'Content-Type':'application/json'}});}try{const ctrl=new AbortController();const t=setTimeout(()=>ctrl.abort(),1500);const opts=Object.assign({},init||{},{signal:ctrl.signal});const res=await origFetch(resource,opts);clearTimeout(t);if(res&&res.ok)return res;}catch(err){}if(endpoint){const txt=AndroidPosBridge.localApiRequest(endpoint,method,body);return new Response(txt,{status:200,headers:{'Content-Type':'application/json'}});}}return origFetch(resource,init);};})();"
+        val js = "(function(){if(window.__ufeiBridgeInstalled)return;window.__ufeiBridgeInstalled=true;try{Object.defineProperty(navigator,'onLine',{get:function(){return true;}});}catch(e){}setTimeout(async function(){try{if(!AndroidPosBridge.isDeviceOnline())return;const docClone=document.documentElement.cloneNode(true);const scripts=docClone.querySelectorAll('script[src]');for(let s of scripts){try{const r=await fetch(s.src);if(r.ok){const code=await r.text();const inline=document.createElement('script');inline.textContent=code;s.replaceWith(inline);}}catch(e){}}AndroidPosBridge.savePageHtml('<!DOCTYPE html>'+docClone.outerHTML);}catch(e){}},2000);window.startQrScan=function(){if(typeof AndroidPosBridge!=='undefined'&&AndroidPosBridge.scanQrCode){AndroidPosBridge.scanQrCode();}};const origFetch=window.fetch;window.fetch=async function(resource,init){const urlStr=(typeof resource==='string')?resource:(resource&&resource.url?resource.url:'');if(urlStr.indexOf('ff-pos/v1')!==-1){const p2pBase=AndroidPosBridge.getLocalP2pBase();let endpoint='';const idx=urlStr.indexOf('/ff-pos/v1');if(idx!==-1){endpoint='/wp-json'+urlStr.substring(idx);if(endpoint.indexOf('?')===-1&&endpoint.indexOf('&')!==-1){endpoint=endpoint.replace('&','?');}}if(!AndroidPosBridge.isDeviceOnline()&&p2pBase&&endpoint){return origFetch(p2pBase+endpoint,init);}try{const ctrl=new AbortController();const t=setTimeout(()=>ctrl.abort(),1500);const opts=Object.assign({},init||{},{signal:ctrl.signal});const res=await origFetch(resource,opts);clearTimeout(t);if(res&&res.ok)return res;}catch(err){}if(p2pBase&&endpoint){return origFetch(p2pBase+endpoint,init);}}return origFetch(resource,init);};})();"
         webView.evaluateJavascript(js, null)
     }
 
-        private fun openRawBt(uri: Uri) {
+    private fun openRawBt(uri: Uri) {
         try { startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
         catch (_: Exception) { Toast.makeText(this, "Установите приложение RawBT", Toast.LENGTH_LONG).show() }
     }
@@ -292,11 +270,3 @@ class MainActivity : AppCompatActivity() {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        lanDiscovery?.stop()
-        localServer?.stop()
-    }
-}
-
