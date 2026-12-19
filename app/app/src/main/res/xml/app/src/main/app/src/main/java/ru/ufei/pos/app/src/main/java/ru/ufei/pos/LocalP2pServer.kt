@@ -146,24 +146,29 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                     for (i in all.length() - 1 downTo 0) rev.put(all.getJSONObject(i))
                     call.respondText(rev.toString(), ContentType.Application.Json)
                 }
-                post("/wp-json/ff-pos/v1/checkout") {
+                            post("/wp-json/ff-pos/v1/checkout") {
                     val reqObj = JSONObject(call.receiveText())
                     val existingId = reqObj.optInt("existing_order_id", 0)
                     val list = getLocalOrdersJson()
 
                     if (existingId > 0) {
+                        var foundTotal = 0.0
                         for (i in 0 until list.length()) {
                             val o = list.getJSONObject(i)
                             if (o.optInt("id") == existingId) {
+                                foundTotal = o.optDouble("total", 0.0)
                                 o.put("status", "done")
+                                o.put("paid_at_pos", true)
                                 o.put("payment_method", reqObj.optString("payment_method", "cash"))
+                                o.put("payment", if (reqObj.optString("payment_method") == "card") "Карта" else "Наличные")
                                 o.put("synced", false)
                             }
                         }
                         saveLocalOrdersJson(list)
-                        call.respondText("{\"ok\":true,\"order_id\":$existingId}", ContentType.Application.Json)
+                        call.respondText("{\"ok\":true,\"order_id\":$existingId,\"total\":$foundTotal}", ContentType.Application.Json)
                         return@post
                     }
+
 
                     val nextId = prefs.getInt("local_order_seq", 5000) + 1
                     prefs.edit().putInt("local_order_seq", nextId).apply()
