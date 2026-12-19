@@ -146,7 +146,7 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                     for (i in all.length() - 1 downTo 0) rev.put(all.getJSONObject(i))
                     call.respondText(rev.toString(), ContentType.Application.Json)
                 }
-                            post("/wp-json/ff-pos/v1/checkout") {
+                post("/wp-json/ff-pos/v1/checkout") {
                     val reqObj = JSONObject(call.receiveText())
                     val existingId = reqObj.optInt("existing_order_id", 0)
                     val list = getLocalOrdersJson()
@@ -168,7 +168,6 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                         call.respondText("{\"ok\":true,\"order_id\":$existingId,\"total\":$foundTotal}", ContentType.Application.Json)
                         return@post
                     }
-
 
                     val nextId = prefs.getInt("local_order_seq", 5000) + 1
                     prefs.edit().putInt("local_order_seq", nextId).apply()
@@ -228,6 +227,7 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                         val o = list.getJSONObject(i)
                         if (o.optInt("id") == oid && newSt.isNotEmpty()) {
                             o.put("status", newSt)
+                            o.put("status_dirty", true)
                         }
                     }
                     saveLocalOrdersJson(list)
@@ -255,11 +255,10 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
         prefs.edit().putString("local_orders", arr.toString()).commit()
     }
 
-       private fun syncWithRemoteSite() {
+    private fun syncWithRemoteSite() {
         val base = remoteSiteUrl.trimEnd('/')
         if (base.isEmpty()) return
         try {
-            // 1. Обновляем кэш меню
             val conn = URL("$base/wp-json/ff-pos/v1/menu").openConnection() as HttpURLConnection
             conn.connectTimeout = 4000
             conn.readTimeout = 4000
@@ -271,7 +270,6 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
             }
             conn.disconnect()
 
-            // 2. Отправляем на сайт локальные заказы, созданные без интернета
             val list = getLocalOrdersJson()
             var changed = false
             for (i in 0 until list.length()) {
@@ -290,10 +288,27 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                     }
                     postConn.disconnect()
                 }
+                if (ord.optBoolean("status_dirty", false)) {
+                    val stConn = URL("$base/wp-json/ff-pos/v1/kitchen/status").openConnection() as HttpURLConnection
+                    stConn.requestMethod = "POST"
+                    stConn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    stConn.connectTimeout = 4000
+                    stConn.readTimeout = 4000
+                    stConn.doOutput = true
+                    val payload = JSONObject().apply {
+                        put("order_id", ord.optInt("id"))
+                        put("status", ord.optString("status"))
+                    }.toString()
+                    stConn.outputStream.write(payload.toByteArray(Charsets.UTF_8))
+                    if (stConn.responseCode == 200) {
+                        ord.put("status_dirty", false)
+                        changed = true
+                    }
+                    stConn.disconnect()
+                }
             }
             if (changed) saveLocalOrdersJson(list)
 
-            // 3. Подтягиваем с сайта текущие активные заказы (кухня + доставка), чтобы они не пропадали при обрыве сети
             val kConn = URL("$base/wp-json/ff-pos/v1/kitchen").openConnection() as HttpURLConnection
             kConn.connectTimeout = 4000
             kConn.readTimeout = 4000
@@ -302,16 +317,14 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                 val remoteOrders = kResp.optJSONArray("orders") ?: JSONArray()
                 val merged = JSONArray()
 
-                // Сначала сохраняем неотправленные локальные заказы (ID >= 5000)
                 val currentLocal = getLocalOrdersJson()
                 for (i in 0 until currentLocal.length()) {
                     val loc = currentLocal.getJSONObject(i)
-                    if (!loc.optBoolean("synced", true)) {
+                    if (!loc.optBoolean("synced", true) || loc.optBoolean("status_dirty", false)) {
                         merged.put(loc)
                     }
                 }
 
-                // Добавляем актуальные заказы с сайта с пометкой synced = true
                 for (i in 0 until remoteOrders.length()) {
                     val rOrd = remoteOrders.getJSONObject(i)
                     rOrd.put("synced", true)
@@ -321,29 +334,6 @@ class LocalP2pServer(private val context: Context, private val remoteSiteUrl: St
                 saveLocalOrdersJson(merged)
             }
             kConn.disconnect()
-        } catch (_: Exception) {}
-    }
-
-            conn.disconnect()
-
-            val list = getLocalOrdersJson()
-            var changed = false
-            for (i in 0 until list.length()) {
-                val ord = list.getJSONObject(i)
-                if (!ord.optBoolean("synced", true) && ord.has("raw_payload")) {
-                    val postConn = URL("$base/wp-json/ff-pos/v1/checkout").openConnection() as HttpURLConnection
-                    postConn.requestMethod = "POST"
-                    postConn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    postConn.doOutput = true
-                    postConn.outputStream.write(ord.getJSONObject("raw_payload").toString().toByteArray(Charsets.UTF_8))
-                    if (postConn.responseCode == 200) {
-                        ord.put("synced", true)
-                        changed = true
-                    }
-                    postConn.disconnect()
-                }
-            }
-            if (changed) saveLocalOrdersJson(list)
         } catch (_: Exception) {}
     }
 
