@@ -122,12 +122,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun pingSite(siteUrl: String): Boolean {
+        private fun pingSite(siteUrl: String): Boolean {
         return try {
-            val conn = URL("$siteUrl/wp-json/ff-pos/v1/promotions").openConnection() as HttpURLConnection
+            val conn = URL("$siteUrl/wp-json/ff-pos/v1/menu").openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
-            conn.connectTimeout = 1300
-            conn.readTimeout = 1300
+            conn.setRequestProperty("User-Agent", "UfeiFoodPOS/1.0")
+            conn.connectTimeout = 3500
+            conn.readTimeout = 3500
             conn.useCaches = false
             val code = conn.responseCode
             conn.disconnect()
